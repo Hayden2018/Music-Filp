@@ -1,25 +1,19 @@
 package com.haydern.musicflip.examples.main;
 
-import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Html;
-import android.view.LayoutInflater;
-import android.view.View;
-import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.SwitchPreferenceCompat;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.haydern.musicflip.examples.main.R;
 
 public class SettingsFragment extends PreferenceFragmentCompat implements SharedPreferences.OnSharedPreferenceChangeListener {
 
@@ -28,12 +22,15 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
     @Override
     public void onAttach(@NonNull Context context) {
         super.onAttach(context);
-        activity = (MainActivity) getActivity();
+        if (context instanceof MainActivity) {
+            activity = (MainActivity) context;
+        }
     }
 
     @Override
-    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
-        return super.onCreateView(inflater, container, savedInstanceState);
+    public void onDetach() {
+        activity = null;
+        super.onDetach();
     }
 
     @Override
@@ -41,7 +38,7 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
         setPreferencesFromResource(R.xml.root_preferences, rootKey);
 
         Preference contactPref = findPreference("contact_us_preference");
-        if (contactPref != null && getContext() != null) {
+        if (contactPref != null) {
             contactPref.setOnPreferenceClickListener(preference -> {
                 Intent intent = new Intent(Intent.ACTION_SENDTO);
                 intent.setData(Uri.parse("mailto:yikhei123@gmail.com"));
@@ -52,8 +49,9 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
         }
 
         Preference aboutAppPref = findPreference("about_app_preference");
-        if (aboutAppPref != null && getContext() != null) {
+        if (aboutAppPref != null) {
             aboutAppPref.setOnPreferenceClickListener(preference -> {
+                if (getContext() == null) return false;
                 new MaterialAlertDialogBuilder(getContext())
                         .setTitle(getString(R.string.about_app_title))
                         .setMessage(getString(R.string.about_app_content))
@@ -64,11 +62,12 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
         }
 
         Preference getHelpPref = findPreference("get_help_preference");
-        if (getHelpPref != null && getContext() != null) {
+        if (getHelpPref != null) {
             getHelpPref.setOnPreferenceClickListener(preference -> {
+                if (getContext() == null) return false;
                 new MaterialAlertDialogBuilder(getContext())
                         .setTitle(getString(R.string.get_help_title))
-                        .setMessage(Html.fromHtml(getString(R.string.get_help_content)))
+                        .setMessage(Html.fromHtml(getString(R.string.get_help_content), Html.FROM_HTML_MODE_LEGACY))
                         .setPositiveButton(R.string.confirm, null)
                         .show();
                 return true;
@@ -76,7 +75,7 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
         }
 
         Preference sharePref = findPreference("share_preference");
-        if (sharePref != null && getContext() != null) {
+        if (sharePref != null) {
             sharePref.setOnPreferenceClickListener(preference -> {
                 Intent sendIntent = new Intent();
                 sendIntent.setAction(Intent.ACTION_SEND);
@@ -92,71 +91,66 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
         SwitchPreferenceCompat blinkPref = findPreference("blink_preference");
         SwitchPreferenceCompat nodPref = findPreference("nod_preference");
 
-        nodPref.setOnPreferenceChangeListener((preference, newVal) -> {
-            boolean value = (Boolean) newVal;
+        if (nodPref != null && blinkPref != null) {
+            nodPref.setOnPreferenceChangeListener((preference, newVal) -> {
+                boolean value = (Boolean) newVal;
+                blinkPref.setChecked(!value);
+                return true;
+            });
 
-            if (value) {
-                blinkPref.setChecked(false);
-            } else {
-                blinkPref.setChecked(true);
-            }
-            return true;
-        });
-
-        blinkPref.setOnPreferenceChangeListener((preference, newVal) -> {
-            boolean value = (Boolean) newVal;
-
-            if (value) {
-                nodPref.setChecked(false);
-            } else {
-                nodPref.setChecked(true);
-            }
-            return true;
-        });
+            blinkPref.setOnPreferenceChangeListener((preference, newVal) -> {
+                boolean value = (Boolean) newVal;
+                nodPref.setChecked(!value);
+                return true;
+            });
+        }
 
         ListPreference localePref = findPreference("language_preference");
-        localePref.setOnPreferenceChangeListener((preference, newVal) -> {
-            Intent refresh = new Intent(getActivity(), MainActivity.class);
-            startActivity(refresh);
-            getActivity().finish();
-            return true;
-        });
+        if (localePref != null) {
+            localePref.setOnPreferenceChangeListener((preference, newVal) -> {
+                if (getActivity() != null) {
+                    Intent refresh = new Intent(getActivity(), MainActivity.class);
+                    startActivity(refresh);
+                    getActivity().finish();
+                }
+                return true;
+            });
+        }
 
         ListPreference themePref = findPreference("theme_preference");
-        themePref.setOnPreferenceChangeListener(((preference, newValue) -> {
-            startActivity(new Intent(getActivity(), MainActivity.class));
-            getActivity().finish();
-            return true;
-        }));
-
-        SwitchPreferenceCompat notificationPref = findPreference("notification_preference");
-        notificationPref.setOnPreferenceChangeListener(((preference, newValue) -> {
-            boolean value = (Boolean) newValue;
-            NotificationManager mNotificationManager = (NotificationManager) getActivity().getSystemService(Context.NOTIFICATION_SERVICE);
-            if (value) {
-                mNotificationManager.cancel(0);
-            } else {
-                activity.setupNotification();
-            }
-            return true;
-        }));
-
+        if (themePref != null) {
+            themePref.setOnPreferenceChangeListener((preference, newValue) -> {
+                if (getActivity() != null) {
+                    startActivity(new Intent(getActivity(), MainActivity.class));
+                    getActivity().finish();
+                }
+                return true;
+            });
+        }
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        getPreferenceManager().getSharedPreferences().registerOnSharedPreferenceChangeListener(this);
+        SharedPreferences prefs = getPreferenceManager().getSharedPreferences();
+        if (prefs != null) {
+            prefs.registerOnSharedPreferenceChangeListener(this);
+        }
     }
 
     @Override
     public void onPause() {
-        getPreferenceManager().getSharedPreferences().unregisterOnSharedPreferenceChangeListener(this);
+        SharedPreferences prefs = getPreferenceManager().getSharedPreferences();
+        if (prefs != null) {
+            prefs.unregisterOnSharedPreferenceChangeListener(this);
+        }
         super.onPause();
     }
 
     @Override
     public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String s) {
-        activity.loadSettings();
+        if (activity != null) {
+            activity.loadSettings();
+        }
     }
 }

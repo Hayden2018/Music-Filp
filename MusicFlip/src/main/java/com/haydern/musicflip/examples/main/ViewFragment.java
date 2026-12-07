@@ -8,14 +8,10 @@ import android.graphics.pdf.PdfRenderer;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
-
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-import androidx.constraintlayout.widget.ConstraintLayout;
-import androidx.constraintlayout.widget.ConstraintSet;
-import androidx.fragment.app.Fragment;
-
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -26,11 +22,18 @@ import android.widget.ImageSwitcher;
 import android.widget.ImageView;
 import android.widget.TextView;
 
-import com.haydern.musicflip.examples.main.R;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.constraintlayout.widget.ConstraintLayout;
+import androidx.constraintlayout.widget.ConstraintSet;
+import androidx.fragment.app.Fragment;
 
 import java.io.IOException;
+import java.util.Locale;
 
 public class ViewFragment extends Fragment {
+
+    private static final String TAG = "ViewFragment";
 
     private Uri current = Uri.EMPTY;
 
@@ -39,12 +42,15 @@ public class ViewFragment extends Fragment {
     private Animation toRight;
     private Animation toLeft;
 
+    private ParcelFileDescriptor pdfDescriptor;
     protected PdfRenderer renderer;
     protected PdfRenderer.Page currentPage;
     protected int p = 0;
 
     private MediaPlayer flipSound;
     private MainActivity activity;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Runnable hideBannerRunnable;
 
     public ViewFragment() {
         // Required empty public constructor
@@ -53,17 +59,20 @@ public class ViewFragment extends Fragment {
     @Override
     public void onAttach(@NonNull Context context) {
         super.onAttach(context);
-        activity = (MainActivity) getActivity();
+        if (context instanceof MainActivity) {
+            activity = (MainActivity) context;
+        }
     }
 
     @Override
-    public void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    public void onDetach() {
+        activity = null;
+        super.onDetach();
     }
 
     @Override
-    public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
-        flipSound = MediaPlayer.create(getActivity(), R.raw.page_flip);
+    public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
+        flipSound = MediaPlayer.create(requireContext(), R.raw.page_flip);
         return inflater.inflate(R.layout.fragment_view, container, false);
     }
 
@@ -71,43 +80,49 @@ public class ViewFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
-        View root = getView();
-        TextView detectorText = root.findViewById(R.id.detector_state);
+        TextView detectorText = view.findViewById(R.id.detector_state);
 
-        if (current == Uri.EMPTY) {
+        if (Uri.EMPTY.equals(current)) {
             detectorText.setVisibility(View.GONE);
-        }
-        else if (activity.detectionEnable) {
+            view.setKeepScreenOn(false);
+        } else if (activity != null && activity.detectionEnable) {
+            detectorText.setVisibility(View.VISIBLE);
             detectorText.setTextColor(Color.parseColor("#0A9A0A"));
             if (activity.blinkEnable) detectorText.setText(R.string.blink_flip_on);
             if (activity.nodEnable) detectorText.setText(R.string.nod_flip_on);
-        }
-        else {
+            view.setKeepScreenOn(true);
+        } else {
+            detectorText.setVisibility(View.VISIBLE);
             detectorText.setTextColor(Color.parseColor("#C01010"));
             detectorText.setText(R.string.auto_flip_off);
-            new android.os.Handler().postDelayed(() -> {
+            view.setKeepScreenOn(true);
+            hideBannerRunnable = () -> {
+                View rootView = getView();
+                if (!isAdded() || rootView == null) return;
                 detectorText.setVisibility(View.GONE);
-                TextView pageNum = root.findViewById(R.id.page_num);
+                TextView pageNum = rootView.findViewById(R.id.page_num);
                 ConstraintLayout.LayoutParams params = (ConstraintLayout.LayoutParams) pageNum.getLayoutParams();
                 params.setMargins(0, 0, 0, 0);
                 pageNum.setLayoutParams(params);
 
-                ConstraintLayout topSection = root.findViewById(R.id.view_top);
+                ConstraintLayout topSection = rootView.findViewById(R.id.view_top);
                 ConstraintSet constraintSet = new ConstraintSet();
                 constraintSet.clone(topSection);
                 constraintSet.connect(pageNum.getId(), ConstraintSet.END, topSection.getId(), ConstraintSet.END, 0);
                 constraintSet.applyTo(topSection);
-            }, 3000);
+            };
+            mainHandler.postDelayed(hideBannerRunnable, 3000);
         }
 
-        fromRight = AnimationUtils.loadAnimation(getActivity(), R.anim.from_right);
-        fromLeft = AnimationUtils.loadAnimation(getActivity(), R.anim.from_left);
-        toRight = AnimationUtils.loadAnimation(getActivity(), R.anim.to_right);
-        toLeft = AnimationUtils.loadAnimation(getActivity(), R.anim.to_left);
+        Context ctx = requireContext();
+        fromRight = AnimationUtils.loadAnimation(ctx, R.anim.from_right);
+        fromLeft = AnimationUtils.loadAnimation(ctx, R.anim.from_left);
+        toRight = AnimationUtils.loadAnimation(ctx, R.anim.to_right);
+        toLeft = AnimationUtils.loadAnimation(ctx, R.anim.to_left);
 
-        ImageSwitcher switcher = getView().findViewById(R.id.docu_view);
+        ImageSwitcher switcher = view.findViewById(R.id.docu_view);
         switcher.setFactory(() -> {
-            ImageView imageView = new ImageView(getActivity());
+            ImageView imageView = new ImageView(ctx);
             imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
             imageView.setLayoutParams(new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
@@ -116,13 +131,13 @@ public class ViewFragment extends Fragment {
             return imageView;
         });
 
-        if (current != Uri.EMPTY) {
-            root.findViewById(R.id.blank_image).setVisibility(View.GONE);
-            root.findViewById(R.id.blank_info).setVisibility(View.GONE);
-            root.findViewById(R.id.docu_view).setVisibility(View.VISIBLE);
-            root.findViewById(R.id.page_num).setVisibility(View.VISIBLE);
+        if (!Uri.EMPTY.equals(current)) {
+            view.findViewById(R.id.blank_image).setVisibility(View.GONE);
+            view.findViewById(R.id.blank_info).setVisibility(View.GONE);
+            switcher.setVisibility(View.VISIBLE);
+            view.findViewById(R.id.page_num).setVisibility(View.VISIBLE);
             renderPDF();
-            root.findViewById(R.id.docu_view).setOnTouchListener(new OnSwipeListener(getActivity()) {
+            switcher.setOnTouchListener(new OnSwipeListener(ctx) {
                 @Override
                 public void onSwipeLeft() {
                     nextPage();
@@ -136,68 +151,154 @@ public class ViewFragment extends Fragment {
         }
     }
 
+    @Override
+    public void onDestroyView() {
+        if (hideBannerRunnable != null) {
+            mainHandler.removeCallbacks(hideBannerRunnable);
+            hideBannerRunnable = null;
+        }
+        mainHandler.removeCallbacksAndMessages(null);
+        closePdfResources();
+        if (flipSound != null) {
+            flipSound.release();
+            flipSound = null;
+        }
+        super.onDestroyView();
+    }
+
+    private void closePdfResources() {
+        if (currentPage != null) {
+            try {
+                currentPage.close();
+            } catch (Exception ignored) {
+            }
+            currentPage = null;
+        }
+        if (renderer != null) {
+            try {
+                renderer.close();
+            } catch (Exception ignored) {
+            }
+            renderer = null;
+        }
+        if (pdfDescriptor != null) {
+            try {
+                pdfDescriptor.close();
+            } catch (IOException ignored) {
+            }
+            pdfDescriptor = null;
+        }
+    }
+
     public void openPDF(Uri uri) {
         p = 0;
-        current = uri;
-        renderPDF();
+        current = uri != null ? uri : Uri.EMPTY;
+        if (isAdded() && getView() != null) {
+            renderPDF();
+        }
     }
 
     private void renderPDF() {
+        View root = getView();
+        if (!isAdded() || root == null || activity == null || Uri.EMPTY.equals(current)) {
+            return;
+        }
+        closePdfResources();
         try {
-            ParcelFileDescriptor file = getActivity().getContentResolver().openFileDescriptor(current, "r");
-            renderer = new PdfRenderer(file);
+            pdfDescriptor = activity.getContentResolver().openFileDescriptor(current, "r");
+            if (pdfDescriptor == null) {
+                return;
+            }
+            renderer = new PdfRenderer(pdfDescriptor);
+            if (renderer.getPageCount() <= 0) {
+                return;
+            }
+            if (p >= renderer.getPageCount()) {
+                p = 0;
+            }
             currentPage = renderer.openPage(p);
-            Bitmap page = Bitmap.createBitmap(currentPage.getWidth(), currentPage.getHeight(), Bitmap.Config.ARGB_8888);
+            Bitmap page = Bitmap.createBitmap(
+                    Math.max(1, currentPage.getWidth()),
+                    Math.max(1, currentPage.getHeight()),
+                    Bitmap.Config.ARGB_8888);
             page.eraseColor(Color.WHITE);
             currentPage.render(page, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-            ImageSwitcher v = getView().findViewById(R.id.docu_view);
-            v.setImageDrawable(new BitmapDrawable(null, page));
-            TextView t = getView().findViewById(R.id.page_num);
-            t.setText(String.format("%d / %d", p + 1, renderer.getPageCount()));
-        } catch (IOException e) {
-            e.printStackTrace();
-        } catch (NullPointerException e) {
-            // Skip if fragment not yet attached
+
+            root.setKeepScreenOn(true);
+            ImageSwitcher v = root.findViewById(R.id.docu_view);
+            v.setInAnimation(null);
+            v.setOutAnimation(null);
+            v.setImageDrawable(new BitmapDrawable(getResources(), page));
+            TextView t = root.findViewById(R.id.page_num);
+            t.setText(String.format(Locale.getDefault(), "%d / %d", p + 1, renderer.getPageCount()));
+        } catch (IOException | SecurityException e) {
+            Log.e(TAG, "Failed to render PDF", e);
+            closePdfResources();
+        }
+    }
+
+    private void playFlipSound() {
+        if (activity != null && activity.soundEffectEnable && flipSound != null) {
+            if (flipSound.isPlaying()) {
+                flipSound.seekTo(0);
+            }
+            flipSound.start();
         }
     }
 
     public void nextPage() {
-        if (renderer != null && p + 1 < renderer.getPageCount()) {
+        mainHandler.post(() -> {
+            View root = getView();
+            if (!isAdded() || root == null || renderer == null || p + 1 >= renderer.getPageCount()) {
+                return;
+            }
             p += 1;
-            currentPage.close();
+            if (currentPage != null) {
+                currentPage.close();
+            }
             currentPage = renderer.openPage(p);
-            Bitmap page = Bitmap.createBitmap(currentPage.getWidth(), currentPage.getHeight(), Bitmap.Config.ARGB_8888);
+            Bitmap page = Bitmap.createBitmap(
+                    Math.max(1, currentPage.getWidth()),
+                    Math.max(1, currentPage.getHeight()),
+                    Bitmap.Config.ARGB_8888);
             page.eraseColor(Color.WHITE);
             currentPage.render(page, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-            if (activity.soundEffectEnable) flipSound.start();
-            getActivity().runOnUiThread(() -> {
-                ImageSwitcher v = getView().findViewById(R.id.docu_view);
-                v.setInAnimation(fromRight);
-                v.setOutAnimation(toLeft);
-                v.setImageDrawable(new BitmapDrawable(null, page));
-                TextView t = getView().findViewById(R.id.page_num);
-                t.setText(String.format("%d / %d", p + 1, renderer.getPageCount()));
-            });
-        }
+            playFlipSound();
+
+            ImageSwitcher v = root.findViewById(R.id.docu_view);
+            v.setInAnimation(fromRight);
+            v.setOutAnimation(toLeft);
+            v.setImageDrawable(new BitmapDrawable(getResources(), page));
+            TextView t = root.findViewById(R.id.page_num);
+            t.setText(String.format(Locale.getDefault(), "%d / %d", p + 1, renderer.getPageCount()));
+        });
     }
 
     public void previousPage() {
-        if (renderer != null && p > 0) {
+        mainHandler.post(() -> {
+            View root = getView();
+            if (!isAdded() || root == null || renderer == null || p <= 0) {
+                return;
+            }
             p -= 1;
-            currentPage.close();
+            if (currentPage != null) {
+                currentPage.close();
+            }
             currentPage = renderer.openPage(p);
-            Bitmap page = Bitmap.createBitmap(currentPage.getWidth(), currentPage.getHeight(), Bitmap.Config.ARGB_8888);
+            Bitmap page = Bitmap.createBitmap(
+                    Math.max(1, currentPage.getWidth()),
+                    Math.max(1, currentPage.getHeight()),
+                    Bitmap.Config.ARGB_8888);
             page.eraseColor(Color.WHITE);
             currentPage.render(page, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-            if (activity.soundEffectEnable) flipSound.start();
-            getActivity().runOnUiThread(() -> {
-                ImageSwitcher v = getView().findViewById(R.id.docu_view);
-                v.setInAnimation(fromLeft);
-                v.setOutAnimation(toRight);
-                v.setImageDrawable(new BitmapDrawable(null, page));
-                TextView t = getView().findViewById(R.id.page_num);
-                t.setText(String.format("%d / %d", p + 1, renderer.getPageCount()));
-            });
-        }
+            playFlipSound();
+
+            ImageSwitcher v = root.findViewById(R.id.docu_view);
+            v.setInAnimation(fromLeft);
+            v.setOutAnimation(toRight);
+            v.setImageDrawable(new BitmapDrawable(getResources(), page));
+            TextView t = root.findViewById(R.id.page_num);
+            t.setText(String.format(Locale.getDefault(), "%d / %d", p + 1, renderer.getPageCount()));
+        });
     }
 }
